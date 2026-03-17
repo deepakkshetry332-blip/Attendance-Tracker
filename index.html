@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>ProAttend - Multi-Session Pro</title>
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
+
+    <style>
+        .hide-scrollbar::-webkit-scrollbar { display: none; }
+        .tab-content { display: none; }
+        .tab-content.active { display: block; }
+        .admin-btn-gradient { background: linear-gradient(135deg, #6366f1 0%, #4338ca 100%); }
+        .pulse-emerald { animation: pulse 2s infinite; }
+        @keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.7; } 100% { opacity: 1; } }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-900 h-screen flex flex-col overflow-hidden">
+
+    <div id="login-screen" class="fixed inset-0 z-50 bg-white flex flex-col justify-center items-center p-8">
+        <div class="w-full max-w-sm text-center">
+            <h1 class="text-5xl font-black italic text-indigo-600 mb-2 tracking-tighter">ProAttend</h1>
+            <p id="auth-label" class="text-slate-400 mb-8 font-medium">Smart Attendance System</p>
+            <div class="space-y-3">
+                <input type="text" id="reg-name" placeholder="Full Name" class="w-full px-5 py-4 rounded-2xl border bg-slate-50 hidden outline-none focus:ring-2 focus:ring-indigo-500 transition-all">
+                <input type="email" id="auth-email" placeholder="College Email" class="w-full px-5 py-4 rounded-2xl border bg-slate-50 outline-none focus:ring-2 focus:ring-indigo-500">
+                <input type="password" id="auth-pass" placeholder="Password" class="w-full px-5 py-4 rounded-2xl border bg-slate-50 outline-none focus:ring-2 focus:ring-indigo-500">
+            </div>
+            <button onclick="handleAuth()" id="auth-btn" class="w-full mt-6 bg-indigo-600 text-white font-bold py-4 rounded-2xl shadow-xl active:scale-95 transition-all">Login</button>
+            <button onclick="toggleAuthMode()" id="auth-toggle" class="mt-4 text-sm font-semibold text-indigo-500 underline underline-offset-4">New Student? Create Account</button>
+        </div>
+    </div>
+
+    <div id="app-ui" class="hidden flex-1 flex flex-col h-full max-w-md mx-auto w-full bg-white relative shadow-2xl">
+        <header class="p-5 border-b flex justify-between items-center bg-white sticky top-0 z-10">
+            <div class="flex items-center gap-3">
+                <div id="user-avatar" class="w-11 h-11 rounded-2xl bg-indigo-600 text-white flex items-center justify-center font-black text-xl shadow-lg rotate-3">?</div>
+                <div>
+                    <h2 id="user-display-name" class="font-bold text-slate-800 leading-none">Student</h2>
+                    <span id="gps-indicator" class="text-[9px] text-red-500 font-black uppercase tracking-widest">GPS Locked</span>
+                </div>
+            </div>
+            <button onclick="toggleAdminModal()" class="p-3 bg-slate-100 rounded-2xl text-slate-600 active:rotate-12 transition-all"><i data-lucide="shield-check"></i></button>
+        </header>
+
+        <main class="flex-1 overflow-y-auto p-6 pb-24 hide-scrollbar">
+            <div class="mb-8">
+                <label class="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-3 block text-center">Select Current Session</label>
+                <select id="class-picker" onchange="resetSessionState()" class="w-full p-5 bg-slate-50 border-2 border-slate-100 rounded-[2rem] font-black text-center outline-none focus:border-indigo-500 transition-all appearance-none cursor-pointer">
+                    <option value="">-- NO CLASS SELECTED --</option>
+                </select>
+            </div>
+
+            <div class="grid grid-cols-2 gap-4 mb-8">
+                <button id="btn-in" onclick="startCheckProcess('IN')" class="bg-indigo-600 text-white p-8 rounded-[2.5rem] shadow-xl shadow-indigo-100 flex flex-col items-center gap-2 active:scale-90 transition-all">
+                    <i data-lucide="log-in" class="w-8 h-8"></i><span class="font-black text-xs uppercase">Check In</span>
+                </button>
+                <button id="btn-out" onclick="startCheckProcess('OUT')" disabled class="bg-slate-100 text-slate-300 p-8 rounded-[2.5rem] flex flex-col items-center gap-2 opacity-50 cursor-not-allowed transition-all">
+                    <i data-lucide="log-out" class="w-8 h-8"></i><span class="font-black text-xs uppercase">Check Out</span>
+                </button>
+            </div>
+
+            <div id="status-card" class="bg-slate-900 rounded-[3rem] p-10 text-white text-center transition-all duration-700 shadow-2xl">
+                <div id="status-icon-box" class="mb-4 inline-flex p-4 bg-white/10 rounded-full">
+                    <i data-lucide="radio" class="w-6 h-6 text-indigo-400"></i>
+                </div>
+                <h3 id="status-text" class="text-3xl font-black italic mb-2 tracking-tighter">Ready</h3>
+                <p id="status-subtext" class="text-xs text-slate-400 font-medium px-4">Select a class to enable location-based check-in.</p>
+            </div>
+        </main>
+    </div>
+
+    <div id="code-modal" class="hidden fixed inset-0 z-[70] bg-slate-900/95 flex items-center justify-center p-6 backdrop-blur-xl">
+        <div class="bg-white w-full max-w-xs rounded-[3rem] p-10 text-center shadow-2xl border-b-8 border-indigo-600">
+            <h3 id="modal-title" class="font-black text-2xl mb-2 text-slate-800">Verification</h3>
+            <p id="modal-desc" class="text-sm text-slate-400 mb-8 font-medium">Enter unique class code</p>
+            <input type="number" id="pin-input" class="w-full text-center text-5xl font-black p-4 bg-slate-50 border-none rounded-3xl mb-8 outline-none focus:ring-4 focus:ring-indigo-500/20" placeholder="0000">
+            <button id="modal-confirm-btn" class="w-full bg-indigo-600 text-white font-black py-5 rounded-[2rem] shadow-xl active:scale-95 transition-all">CONFIRM</button>
+            <button onclick="closeModal()" class="mt-6 text-slate-400 font-black text-xs tracking-widest uppercase">Go Back</button>
+        </div>
+    </div>
+
+    <div id="admin-modal" class="hidden fixed inset-0 z-[60] bg-white flex flex-col overflow-hidden">
+        <header class="p-5 bg-white border-b flex justify-between items-center">
+            <div class="flex items-center gap-3">
+                <button onclick="toggleAdminModal()" class="p-2 hover:bg-slate-100 rounded-full transition-all"><i data-lucide="chevron-left" class="w-7 h-7"></i></button>
+                <h2 class="text-2xl font-black tracking-tighter">Admin Control</h2>
+            </div>
+            <button onclick="toggleAdminModal()" class="p-2 text-slate-300"><i data-lucide="x"></i></button>
+        </header>
+
+        <div id="admin-lock" class="flex-1 flex flex-col justify-center items-center p-10 text-center">
+            <div class="w-24 h-24 bg-slate-900 text-white rounded-[2rem] flex items-center justify-center mb-6 shadow-2xl rotate-12">
+                <i data-lucide="key" class="w-10 h-10"></i>
+            </div>
+            <h3 class="font-black text-3xl mb-2">Master Key</h3>
+            <p class="text-slate-400 mb-10 text-sm font-medium">Authorized access only</p>
+            <input type="password" id="admin-master-pin" class="w-full max-w-xs p-6 bg-slate-50 border-2 border-slate-100 rounded-3xl text-center text-4xl font-black mb-8 outline-none focus:border-indigo-500" placeholder="••••">
+            <button onclick="unlockAdmin()" class="w-full max-w-xs bg-indigo-600 text-white font-black py-6 rounded-3xl shadow-2xl active:scale-95 transition-all">UNLOCK DASHBOARD</button>
+        </div>
+
+        <div id="admin-pannel-content" class="hidden flex-1 flex flex-col overflow-hidden bg-slate-50">
+            <div class="flex border-b bg-white text-[11px] font-black uppercase tracking-widest">
+                <button onclick="showTab('settings')" id="btn-tab-settings" class="flex-1 py-5 border-b-4 border-indigo-600 text-indigo-600">Config</button>
+                <button onclick="showTab('students')" id="btn-tab-students" class="flex-1 py-5 text-slate-300">Students</button>
+                <button onclick="showTab('records')" id="btn-tab-records" class="flex-1 py-5 text-slate-300">Reports</button>
+            </div>
+
+            <div id="tab-settings" class="tab-content active overflow-y-auto p-6 space-y-6">
+                <div class="bg-white p-6 rounded-[2.5rem] shadow-sm border border-slate-100">
+                    <h4 class="font-black text-[10px] uppercase tracking-[0.2em] text-indigo-500 mb-6">Device Geofencing</h4>
+                    <button onclick="setCenterGPS()" class="w-full bg-slate-900 text-white py-5 rounded-2xl font-black flex items-center justify-center gap-3 shadow-xl">📍 SET CAMPUS CENTER</button>
+                </div>
+
+                <div class="bg-white p-6 rounded-[2.5rem] shadow-sm border border-slate-100">
+                    <h4 class="font-black text-[10px] uppercase tracking-[0.2em] text-indigo-500 mb-6">Create New Session</h4>
+                    <div class="space-y-4">
+                        <input type="text" id="new-class-name" placeholder="Class Name (CST, Physics...)" class="w-full p-4 bg-slate-50 border rounded-2xl font-bold outline-none">
+                        <div class="grid grid-cols-2 gap-3">
+                            <input type="number" id="new-class-in" placeholder="In PIN" class="p-4 bg-slate-50 border rounded-2xl text-center font-bold">
+                            <input type="number" id="new-class-out" placeholder="Out PIN" class="p-4 bg-slate-50 border rounded-2xl text-center font-bold">
+                        </div>
+                        <button onclick="addNewClass()" class="w-full admin-btn-gradient text-white py-5 rounded-2xl font-black text-lg shadow-xl">+ CREATE CLASS</button>
+                    </div>
+                    <div id="admin-class-list" class="mt-8 space-y-3"></div>
+                </div>
+            </div>
+
+            <div id="tab-students" class="tab-content overflow-y-auto p-6 space-y-3">
+                <div id="student-directory-list"></div>
+            </div>
+
+            <div id="tab-records" class="tab-content overflow-y-auto p-6 flex flex-col h-full">
+                <div class="flex gap-3 mb-6">
+                    <input type="text" id="search-filter" oninput="renderAttendanceList()" class="flex-1 p-4 bg-white border-2 border-slate-100 rounded-2xl text-sm font-bold outline-none shadow-sm focus:border-indigo-500" placeholder="Search by name/class">
+                    <button onclick="exportToExcel()" class="bg-emerald-500 text-white px-6 rounded-2xl shadow-lg active:scale-90 transition-all"><i data-lucide="download"></i></button>
+                </div>
+                <div id="live-attendance-list" class="space-y-3 pb-20"></div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // FIREBASE CONFIG (INTEGRATED NEW API)
+        const firebaseConfig = {
+            apiKey: "AIzaSyCSmffHPxAlgOCBf4coefIyIc9IMVN0ICo",
+            authDomain: "smart-tracker-1650c.firebaseapp.com",
+            projectId: "smart-tracker-1650c",
+            storageBucket: "smart-tracker-1650c.firebasestorage.app",
+            messagingSenderId: "863736779082",
+            appId: "1:863736779082:web:43db25d894f01a474e31b3",
+            measurementId: "G-KQKQH8LCWP"
+        };
+
+        firebase.initializeApp(firebaseConfig);
+        const db = firebase.firestore();
+        const auth = firebase.auth();
+
+        let user = null;
+        let isRegMode = false;
+        let masterPin = "8747";
+        let gpsCenter = null;
+        let activeClasses = [];
+        let activeRecId = null;
+        let allAttendance = [];
+
+        // SESSION RESET LOGIC (SAVES THE "STUCK" ISSUE)
+        function resetSessionState() {
+            activeRecId = null;
+            const btnIn = document.getElementById('btn-in');
+            const btnOut = document.getElementById('btn-out');
+            
+            btnIn.disabled = false;
+            btnIn.style.opacity = '1';
+            
+            btnOut.disabled = true;
+            btnOut.style.opacity = '0.5';
+            btnOut.classList.add('opacity-50', 'cursor-not-allowed', 'bg-slate-100', 'text-slate-300');
+            btnOut.classList.remove('bg-red-500', 'text-white');
+
+            document.getElementById('status-text').innerText = "Standby";
+            document.getElementById('status-subtext').innerText = "Verify your credentials for this session.";
+            document.getElementById('status-card').className = "bg-slate-900 rounded-[3rem] p-10 text-white text-center transition-all duration-700 shadow-2xl";
+            
+            console.log("Session Reset: App is ready for fresh check-in.");
+        }
+
+        // AUTH HANDLERS
+        function toggleAuthMode() {
+            isRegMode = !isRegMode;
+            document.getElementById('reg-name').classList.toggle('hidden', !isRegMode);
+            document.getElementById('auth-btn').innerText = isRegMode ? 'Create Account' : 'Login';
+            document.getElementById('auth-toggle').innerText = isRegMode ? 'Login to Existing Account' : 'New Student? Create Account';
+        }
+
+        async function handleAuth() {
+            const email = document.getElementById('auth-email').value;
+            const pass = document.getElementById('auth-pass').value;
+            const name = document.getElementById('reg-name').value;
+            try {
+                if(isRegMode) {
+                    const res = await auth.createUserWithEmailAndPassword(email, pass);
+                    await res.user.updateProfile({ displayName: name });
+                    await db.collection('students').doc(res.user.uid).set({ name, email, joined: new Date().toLocaleDateString() });
+                } else { await auth.signInWithEmailAndPassword(email, pass); }
+            } catch(e) { alert(e.message); }
+        }
+
+        auth.onAuthStateChanged(u => {
+            if(u) {
+                user = u;
+                document.getElementById('login-screen').classList.add('hidden');
+                document.getElementById('app-ui').classList.remove('hidden');
+                document.getElementById('user-display-name').innerText = u.displayName || 'Student';
+                document.getElementById('user-avatar').innerText = (u.displayName || 'U')[0].toUpperCase();
+                startLiveSync();
+            } else { document.getElementById('login-screen').classList.remove('hidden'); }
+        });
+
+        // LIVE DATA SYNC
+        function startLiveSync() {
+            db.collection('settings').doc('config').onSnapshot(doc => {
+                if(doc.exists) {
+                    masterPin = doc.data().adminPin || "8747";
+                    gpsCenter = doc.data().location;
+                    document.getElementById('gps-indicator').innerText = gpsCenter ? "GPS: ACTIVE" : "GPS: NOT SET";
+                    document.getElementById('gps-indicator').className = gpsCenter ? "text-[9px] text-emerald-500 font-black uppercase tracking-widest" : "text-[9px] text-red-500 font-black uppercase tracking-widest";
+                }
+            });
+
+            db.collection('settings').doc('classes').onSnapshot(doc => {
+                activeClasses = doc.exists ? doc.data().fullData : [];
+                const picker = document.getElementById('class-picker');
+                const adminList = document.getElementById('admin-class-list');
+                picker.innerHTML = '<option value="">-- NO CLASS SELECTED --</option>';
+                adminList.innerHTML = '';
+                
+                activeClasses.forEach(c => {
+                    picker.innerHTML += `<option value="${c.name}">${c.name}</option>`;
+                    adminList.innerHTML += `<div class="flex justify-between p-4 bg-slate-50 border rounded-2xl font-bold items-center shadow-sm"><div><p class="text-slate-800">${c.name}</p><p class="text-[9px] text-indigo-500 uppercase font-black">IN: ${c.inPin} / OUT: ${c.outPin}</p></div><button onclick="deleteClass('${c.name}')" class="text-red-300 p-2"><i data-lucide="trash-2" class="w-5 h-5"></i></button></div>`;
+                });
+                lucide.createIcons();
+            });
+
+            db.collection('students').onSnapshot(snap => {
+                const list = document.getElementById('student-directory-list');
+                list.innerHTML = '';
+                snap.forEach(doc => {
+                    const s = doc.data();
+                    list.innerHTML += `<div class="bg-white p-5 rounded-3xl shadow-sm border flex items-center gap-4"><div class="w-12 h-12 bg-indigo-50 text-indigo-600 rounded-full flex items-center justify-center font-black text-xl">${s.name[0]}</div><div><p class="font-bold text-slate-800">${s.name}</p><p class="text-xs text-slate-400 font-medium">${s.email}</p></div></div>`;
+                });
+            });
+
+            db.collection('attendance').orderBy('timestamp', 'desc').onSnapshot(snap => {
+                allAttendance = snap.docs.map(d => ({id: d.id, ...d.data()}));
+                renderAttendanceList();
+            });
+        }
+
+        // ATTENDANCE CORE
+        function startCheckProcess(type) {
+            const clsName = document.getElementById('class-picker').value;
+            if(!clsName) return alert("Select a class first!");
+            if(!gpsCenter) return alert("Campus GPS center not set by Admin.");
+
+            navigator.geolocation.getCurrentPosition(pos => {
+                const distance = calcDistance(pos.coords.latitude, pos.coords.longitude, gpsCenter.lat, gpsCenter.lng);
+                if(distance > 200) return alert(`Out of range! Distance: ${Math.round(distance)}m. You must be on campus.`);
+
+                const classObj = activeClasses.find(c => c.name === clsName);
+                showCodeModal(type === 'IN' ? "Check-In" : "Check-Out", `Entering ${clsName}`, () => {
+                    const input = document.getElementById('pin-input').value;
+                    const correctPin = type === 'IN' ? classObj.inPin : classObj.outPin;
+                    
+                    if(input == correctPin) {
+                        type === 'IN' ? executeIn(clsName) : executeOut();
+                        closeModal();
+                    } else { alert("Verification Failed: Invalid Code."); }
+                });
+            }, e => alert("Please enable GPS/Location"), {enableHighAccuracy: true});
+        }
+
+        async function executeIn(cls) {
+            const rec = { uid: user.uid, name: user.displayName, className: cls, date: new Date().toLocaleDateString(), timeIn: new Date().toLocaleTimeString(), timestamp: firebase.firestore.FieldValue.serverTimestamp(), status: 'ACTIVE' };
+            const d = await db.collection('attendance').add(rec);
+            activeRecId = d.id;
+            updateStatusUI('IN', rec.timeIn, cls);
+        }
+
+        async function executeOut() {
+            const timeOut = new Date().toLocaleTimeString();
+            await db.collection('attendance').doc(activeRecId).update({ timeOut, status: 'COMPLETED' });
+            updateStatusUI('OUT', timeOut);
+            setTimeout(() => { resetSessionState(); }, 4000);
+        }
+
+        // ADMIN FUNCTIONS
+        function unlockAdmin() {
+            if(document.getElementById('admin-master-pin').value === masterPin) {
+                document.getElementById('admin-lock').classList.add('hidden');
+                document.getElementById('admin-pannel-content').classList.remove('hidden');
+            } else { alert("Access Denied: Master Key Invalid."); }
+        }
+
+        async function setCenterGPS() {
+            navigator.geolocation.getCurrentPosition(async pos => {
+                await db.collection('settings').doc('config').set({ location: { lat: pos.coords.latitude, lng: pos.coords.longitude } }, {merge: true});
+                alert("Campus GPS Center Registered!");
+            }, e => alert(e.message), {enableHighAccuracy: true});
+        }
+
+        async function addNewClass() {
+            const name = document.getElementById('new-class-name').value;
+            const inPin = document.getElementById('new-class-in').value;
+            const outPin = document.getElementById('new-class-out').value;
+            if(!name || !inPin || !outPin) return alert("Incomplete Data.");
+            
+            const list = [...activeClasses, { name, inPin, outPin }];
+            await db.collection('settings').doc('classes').set({ fullData: list });
+            document.getElementById('new-class-name').value = '';
+            document.getElementById('new-class-in').value = '';
+            document.getElementById('new-class-out').value = '';
+        }
+
+        async function deleteClass(name) {
+            const list = activeClasses.filter(c => c.name !== name);
+            await db.collection('settings').doc('classes').set({ fullData: list });
+        }
+
+        function exportToExcel() {
+            // FILTER GHOST DATA: Only include items with a class assigned
+            const filteredData = allAttendance.filter(r => r.className);
+            let csv = "Student,Class,Date,CheckIn,CheckOut,Status\n";
+            filteredData.forEach(r => { csv += `${r.name},${r.className},${r.date},${r.timeIn},${r.timeOut || '-'},${r.status}\n`; });
+            const blob = new Blob([csv], { type: 'text/csv' });
+            const url = window.URL.createObjectURL(blob);
+            const a = document.createElement('a'); a.href = url;
+            a.download = `ProAttend_Report_${new Date().toISOString().split('T')[0]}.csv`; a.click();
+        }
+
+        // UI UTILS
+        function showTab(t) {
+            document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+            document.getElementById('tab-' + t).classList.add('active');
+            document.querySelectorAll('#admin-pannel-content button').forEach(b => b.classList.remove('border-indigo-600', 'text-indigo-600'));
+            document.getElementById('btn-tab-' + t).classList.add('border-indigo-600', 'text-indigo-600');
+        }
+
+        function toggleAdminModal() { 
+            const m = document.getElementById('admin-modal'); m.classList.toggle('hidden');
+            document.getElementById('admin-lock').classList.remove('hidden');
+            document.getElementById('admin-pannel-content').classList.add('hidden');
+            document.getElementById('admin-master-pin').value = '';
+            lucide.createIcons();
+        }
+
+        function calcDistance(lat1, lon1, lat2, lon2) {
+            const R = 6371e3; const p1 = lat1 * Math.PI/180, p2 = lat2 * Math.PI/180;
+            const dp = (lat2-lat1) * Math.PI/180, dl = (lon2-lon1) * Math.PI/180;
+            const a = Math.sin(dp/2)**2 + Math.cos(p1)*Math.cos(p2)*Math.sin(dl/2)**2;
+            return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+        }
+
+        function renderAttendanceList() {
+            const list = document.getElementById('live-attendance-list');
+            const search = document.getElementById('search-filter').value.toLowerCase();
+            list.innerHTML = '';
+            allAttendance.filter(r => r.className && (r.name.toLowerCase().includes(search) || r.className.toLowerCase().includes(search))).forEach(r => {
+                list.innerHTML += `<div class="bg-white p-4 rounded-3xl border border-slate-100 flex justify-between items-center shadow-sm"><div class="text-xs font-black"><p class="text-slate-800">${r.name}</p><p class="text-slate-400 font-medium tracking-tight">${r.className} | ${r.date}</p></div><div class="text-[10px] font-black text-indigo-600 px-4 py-2 bg-indigo-50 rounded-full">${r.timeIn} - ${r.timeOut || '...'}</div></div>`;
+            });
+        }
+
+        function updateStatusUI(type, time, cls) {
+            const btnIn = document.getElementById('btn-in'), btnOut = document.getElementById('btn-out');
+            const stat = document.getElementById('status-text'), sub = document.getElementById('status-subtext'), card = document.getElementById('status-card');
+            if(type === 'IN') {
+                btnIn.disabled = true; btnIn.style.opacity = '0.5';
+                btnOut.disabled = false; btnOut.classList.remove('opacity-50', 'cursor-not-allowed', 'bg-slate-100', 'text-slate-300');
+                btnOut.classList.add('bg-red-500', 'text-white');
+                stat.innerText = "Active Session"; sub.innerText = `${cls} started at ${time}`;
+                card.className = "bg-indigo-600 rounded-[3rem] p-10 text-white text-center transition-all duration-700 shadow-2xl shadow-indigo-200 pulse-emerald";
+            } else {
+                btnOut.disabled = true; btnOut.style.opacity = '0.5';
+                stat.innerText = "Session Done"; sub.innerText = `Class completed at ${time}`;
+                card.className = "bg-emerald-500 rounded-[3rem] p-10 text-white text-center transition-all duration-700 shadow-2xl shadow-emerald-200";
+            }
+        }
+
+        function showCodeModal(title, desc, action) {
+            document.getElementById('code-modal').classList.remove('hidden');
+            document.getElementById('modal-title').innerText = title;
+            document.getElementById('modal-desc').innerText = desc;
+            document.getElementById('pin-input').value = '';
+            document.getElementById('modal-confirm-btn').onclick = action;
+        }
+
+        function closeModal() { document.getElementById('code-modal').classList.add('hidden'); }
+        lucide.createIcons();
+    </script>
+</body>
+</html>
